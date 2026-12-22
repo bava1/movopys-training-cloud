@@ -8,6 +8,8 @@ import uuid
 from collections import Counter
 from contextlib import suppress
 
+from src.experiments.storage import safe_mkdir, append_text, assert_storage_safe
+
 
 def inventory(model):
     counts, devices, components = Counter(), Counter(), Counter()
@@ -37,12 +39,13 @@ def inventory(model):
 
 class MemoryLog:
     def __init__(self, directory, stage):
-        directory.mkdir(parents=True, exist_ok=True)
+        directory = safe_mkdir(directory)
         self.path = directory / f"{stage}-{uuid.uuid4().hex}.jsonl"
         self.peak = 0
         self.last = None
 
     def mark(self, phase, model=None, **details):
+        assert_storage_safe()
         import torch
         cuda = torch.cuda
         record = {"time_ns": time.time_ns(), "phase": phase, **details}
@@ -65,8 +68,5 @@ class MemoryLog:
             cuda.reset_peak_memory_stats()
         if model is not None:
             record["inventory"] = inventory(model)
-        with self.path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(record, allow_nan=False) + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
+        append_text(self.path, json.dumps(record, allow_nan=False) + "\n")
         self.last = phase

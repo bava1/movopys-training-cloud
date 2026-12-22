@@ -11,11 +11,11 @@ from pathlib import Path
 from src.datasets import inspect_datasets, prepare, validate_outputs
 from src.datasets.pipeline import SPLITS, file_hash, protect_storage
 from src.datasets.quality import digest
-from src.evaluation.benchmarks import build_plan, compare, evaluate
+from src.evaluation.benchmarks import build_plan, compare, evaluate, reference
 from src.reporting.experiment import write_report
 from src.runtime.colab import check_resources
 from .controller import Controller, Stage, formatted_traceback, safe_message
-from .storage import atomic_json, contained, read_json
+from .storage import atomic_json, contained, read_json, valid_tree, safe_mkdir
 from .reuse import existing_dataset_reference, verify_dataset_reference
 
 
@@ -43,9 +43,9 @@ class Experiment:
         if not identifier or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for c in identifier):
             raise ValueError("Experiment identifier must be a simple directory name")
         self.root = self.storage / "experiments" / identifier
-        self.root.mkdir(parents=True, exist_ok=True)
+        safe_mkdir(self.root)
         for name in ("datasets", "checkpoints", "adapters", "evaluation", "logs", "reports"):
-            (self.root / name).mkdir(exist_ok=True)
+            safe_mkdir(self.root / name)
         path = self.root / "config.json"
         if path.exists():
             if read_json(path) != self.config:
@@ -377,3 +377,191 @@ class Experiment:
         finally:
             if self.backend is not None:
                 self.backend.release()
+
+
+class MovopysExperiment:
+    """MOV-001 SFT stages using the existing controller, backend and publishers."""
+
+    def __init__(self, storage_root, config, train_rows, validation_rows, tasks, runtime):
+        from .storage import configure_storage, safe_mkdir, read_path
+        from src.training.backend import QLoRABackend, configure_movopys_model
+
+        self.storage = Path(storage_root)
+        self.root = self.storage / 'experiments/MOV-001'
+        self.runtime = Path(runtime)
+        configure_storage(self.storage, self.root, self.runtime)
+        safe_mkdir(self.root)
+        self.config = configure_movopys_model(self.storage, copy.deepcopy(config))
+        if self.config['experiment'] != 'MOV-001' or len(tasks) != 25:
+            raise ValueError('MOV-001 requires its specified experiment and 25 fixed evaluation tasks')
+        training = self.config['training']
+        if (training['max_steps'] != 150 or not training['continuous'] or training['lora']['r'] != 16
+                or training['max_length'] != 1024 or self.config['seed'] != 42):
+            raise ValueError('MOV-001 training configuration differs from the agreed specification')
+        self.train_rows = [{**row, 'id': row['_origin']} for row in train_rows]
+        self.validation_rows = [{**row, 'id': row['_origin']} for row in validation_rows]
+        self.tasks = tasks
+        self.backend = QLoRABackend(self.storage, self.config)
+        self.fingerprint = digest(self.config)
+        self.identity = {'experiment': self.fingerprint, 'training': 'continuous-150'}
+        path = self.root / 'config.json'
+        if path.exists():
+            if read_json(path) != self.config:
+                raise ValueError('Saved MOV-001 configuration changed; preserve it and restore the original settings')
+        else:
+            atomic_json(path, self.config)
+        stages = [Stage('runtime_checks', self.runtime_checks),
+                  Stage('dataset_preparation', self.prepare),
+                  Stage('model_initialization', self.initialize),
+                  Stage('baseline_V0', lambda controller: self.evaluate_version(controller, 'V0'))]
+        for version in ('V1', 'V2', 'V3'):
+            stages.extend([Stage('training_' + version, lambda c, v=version: self.train(c, v)),
+                           Stage('evaluation_' + version, lambda c, v=version: self.evaluate_version(c, v))])
+        stages.append(Stage('comparative_report', self.report))
+        self.controller = Controller(self.root, self.config, stages, heartbeat_seconds=60, retries=0)
+
+    def record(self, relative, value):
+        path = contained(self.root, relative)
+        if path.exists():
+            if read_json(path) != value:
+                raise ValueError('Existing stage record differs; preserve it and investigate')
+        else:
+            atomic_json(path, value)
+        return {'path': path.relative_to(self.root).as_posix()}, [path]
+
+    def runtime_checks(self, controller):
+        hardware = check_resources(self.storage, self.config['resources'])
+        controller.state['hardware'] = hardware
+        path = self.root / 'runtime.json'
+        if path.exists():
+            recorded = read_json(path)
+            if hardware['versions'] != recorded['versions']:
+                raise ValueError('Recorded runtime versions changed during recovery')
+            return {'path': 'runtime.json'}, [path]
+        return self.record('runtime.json', hardware)
+
+    def prepare(self, controller):
+        return self.record('datasets/selection.json', {
+            'train': self.train_rows, 'validation': self.validation_rows, 'tasks': self.tasks,
+            'provenance': self.config['provenance'],
+            'policy': 'GEC only; original src/tgt; independent validation; test splits unused'})
+
+    def initialize(self, controller):
+        return self.record('model-initialization.json', self.backend.initialize())
+
+    def train(self, controller, version):
+        from .storage import runtime_path
+        target = 50 * int(version[1:])
+        parent = self.root / 'adapters' / version
+        # Publication may have completed just before a runtime interruption.
+        for adapter in sorted(parent.glob('attempt-*')):
+            if valid_tree(adapter, self.identity):
+                metrics = read_json(adapter / 'training_metrics.json')
+                if metrics['global_step'] == target:
+                    return {'adapter': adapter.relative_to(self.root).as_posix(), 'metrics': metrics}, [adapter]
+        try:
+            with tempfile.TemporaryDirectory(prefix='movopys-training-', dir=str(self.runtime)) as temporary:
+                adapter, metrics = self.backend.train(
+                    version, self.train_rows, self.validation_rows, runtime_path(temporary),
+                    self.root / 'checkpoints/continuous', parent, self.identity, controller.progress)
+            if metrics['global_step'] != target:
+                raise RuntimeError('Continuous training ended at an unexpected optimizer step')
+            return {'adapter': adapter.relative_to(self.root).as_posix(), 'metrics': metrics}, [adapter]
+        finally:
+            self.backend.release()
+
+    def adapter(self, version):
+        if version == 'V0':
+            return None
+        item = self.controller.result('training_' + version)
+        adapter = contained(self.root, item['adapter'])
+        if not valid_tree(adapter, self.identity):
+            raise ValueError('Completed adapter integrity failed; refusing overwrite or retraining')
+        return adapter
+
+    def evaluate_version(self, controller, version):
+        directory = self.root / 'evaluation' / version
+        identity = digest([self.fingerprint, version, self.tasks, self.config['evaluation']])
+        try:
+            self.backend.activate(self.adapter(version))
+            result = evaluate(self.tasks, self.backend.generate, directory, identity, controller.progress)
+            # Keep generation cache and complete evaluation separate: an interruption
+            # during target loss must not overwrite previously completed responses.
+            summary_path = directory / 'result.json'
+            if summary_path.exists():
+                summary = read_json(summary_path)
+                if summary['identity'] != identity or summary['predictions'] != result['predictions']:
+                    raise ValueError('Completed evaluation summary differs from cached responses')
+            else:
+                loss = self.backend.validation_loss(self.validation_rows)
+                if loss['examples'] != len(self.validation_rows) or loss['excluded']:
+                    raise ValueError('Fixed validation subset changed after tokenization')
+                summary = {**result, 'version': version, 'optimizer_step': 0 if version == 'V0' else 50 * int(version[1:]),
+                           'fixed_validation_loss': loss, 'resources': self.backend.resources(),
+                           'assessment': 'Human review required; no automatic literary-quality claim'}
+                atomic_json(summary_path, summary)
+            return {'summary': summary_path.relative_to(self.root).as_posix()}, [directory]
+        finally:
+            self.backend.release()
+
+    def report(self, controller):
+        import html
+        from .storage import atomic_text
+        versions = {}
+        for version in ('V0', 'V1', 'V2', 'V3'):
+            stage = 'baseline_V0' if version == 'V0' else 'evaluation_' + version
+            versions[version] = read_json(contained(self.root, controller.result(stage)['summary']))
+        baseline_loss = versions['V0']['fixed_validation_loss']['loss']
+        comparison = {
+            'experiment': 'MOV-001', 'name': self.config['name'], 'versions': versions,
+            'validation_loss_delta_vs_V0': {version: value['fixed_validation_loss']['loss'] - baseline_loss
+                                            for version, value in versions.items()},
+            'decoding': self.config['evaluation'], 'provenance': self.config['provenance'],
+            'human_review': 'Compare grammar, Russianisms, naturalness, meaning, dialogue and general capabilities. '
+                           'Inspect all full responses for regressions/forgetting; loss alone is insufficient.',
+            'final_test': 'Not used; the 25 fixed tasks are monitoring tasks, not an independent final test.',
+            'elapsed_active_seconds': controller.elapsed(),
+        }
+        directory = self.root / 'reports'
+        report_json, report_html = directory / 'report.json', directory / 'report.html'
+        # If interrupted after JSON publication, retain it verbatim, including timing.
+        if report_json.exists():
+            saved = read_json(report_json)
+            if saved['versions'] != versions or saved['provenance'] != comparison['provenance']:
+                raise ValueError('Existing report differs; preserve completed results')
+            comparison = saved
+        else:
+            atomic_json(report_json, comparison)
+        if not report_html.exists():
+            escape = lambda value: html.escape(str(value))
+            rows = []
+            for i, task in enumerate(self.tasks):
+                cells = [task['id'], task['category'], task['src'], reference(task)]
+                cells += [versions[version]['predictions'][i]['response'] for version in versions]
+                rows.append('<tr>' + ''.join('<td><pre>' + escape(value) + '</pre></td>' for value in cells) + '</tr>')
+            losses = ''.join('<li>' + escape(version) + ': ' + escape(value['fixed_validation_loss']['loss']) + '</li>'
+                             for version, value in versions.items())
+            atomic_text(report_html, '<!doctype html><meta charset="utf-8"><title>MOV-001 comparison</title>'
+                        '<style>body{font:16px system-ui}table{border-collapse:collapse}td,th{border:1px solid #bbb;padding:.5rem}'
+                        'pre{white-space:pre-wrap;min-width:12rem}</style><h1>MOV-001 Ukrainian Text Editing SFT</h1>'
+                        '<p>' + escape(comparison['human_review']) + '</p><h2>Fixed validation target-token loss</h2><ul>'
+                        + losses + '</ul><table><tr><th>ID</th><th>Category</th><th>Input</th><th>Reference</th>'
+                        '<th>V0</th><th>V1</th><th>V2</th><th>V3</th></tr>' + ''.join(rows) + '</table>'
+                        '<p>' + escape(comparison['final_test']) + '</p><a href="report.json">Full JSON report</a>')
+        return {'report': report_html.relative_to(self.root).as_posix()}, [report_json, report_html]
+
+    def run(self):
+        from .storage import assert_storage_safe
+        assert_storage_safe()
+        live = check_resources(self.storage, self.config['resources'])
+        stage = self.controller.state['stages']['runtime_checks']
+        if stage['state'] == 'COMPLETED':
+            recorded = read_json(contained(self.root, stage['result']['path']))
+            if live['versions'] != recorded['versions']:
+                raise ValueError('Runtime dependencies changed; restore the recorded environment before recovery')
+        model_stage = self.controller.state['stages']['model_initialization']
+        if model_stage['state'] == 'COMPLETED':
+            recorded = read_json(contained(self.root, model_stage['result']['path']))
+            self.backend.verify_identity(recorded)
+        logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
+        return self.controller.run()

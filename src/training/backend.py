@@ -8,7 +8,7 @@ from pathlib import Path
 
 from src.datasets.quality import digest
 from src.experiments.controller import formatted_traceback
-from src.experiments.storage import contained, read_json, valid_tree
+from src.experiments.storage import contained, read_json, valid_tree, read_path
 from .diagnostics import MemoryLog
 from .model import LocalModel, inspect_model
 from .qlora import ResponseCollator, TokenizedRecords, generate_answer, training_cycle
@@ -19,7 +19,7 @@ class QLoRABackend:
     def __init__(self, storage_root, config):
         self.root, self.config = Path(storage_root), config
         self.experiment = self.root / "experiments" / config["experiment"]
-        path = (self.root / config["model"]["path"]).resolve()
+        path = read_path(self.root / config["model"]["path"])
         if not path.is_relative_to(self.root.resolve()):
             raise ValueError("Model path must be inside research storage")
         self.local = LocalModel(path, config["model"], config["training"], config["resources"], config["seed"])
@@ -73,8 +73,10 @@ class QLoRABackend:
               compatibility=False, recovery=None):
         self.local.log = MemoryLog(self.experiment / "logs/memory", version)
         config = {**self.config["training"], "compute_dtype": self.config["resources"]["compute_dtype"],
-                  "seed": self.config["seed"] + (0 if compatibility or recovery else int(version[1:])),
+                  "seed": self.config["seed"] + (0 if compatibility or recovery or self.config["training"].get("continuous") else int(version[1:])),
                   "template_kwargs": self.config["model"]["template_kwargs"]}
+        if config.get('continuous'):
+            config['stop_at_step'] = 50 * int(version[1:])
         if recovery:
             recovery = {**recovery, "generation": self.generation_settings()}
         return training_cycle(self.local, train, validation, config, work, checkpoints, adapters,
@@ -129,3 +131,46 @@ class QLoRABackend:
                 self.local.release()
         finally:
             self.local.log = None
+
+
+def configure_movopys_model(storage_root, config):
+    """Derive LoRA coverage from local original tensor headers, not MedGemma constants."""
+    import json
+    import re
+    import struct
+    import transformers
+    from src.experiments.storage import read_path
+
+    path = read_path(Path(storage_root) / config['model']['path'])
+    metadata = read_json(path / 'config.json')
+    architectures = metadata.get('architectures', [])
+    if (metadata.get('model_type') != 'gemma4' or len(architectures) != 1
+            or not hasattr(transformers, architectures[0]) or metadata.get('quantization_config')):
+        raise ValueError('Unsupported local original Gemma architecture or pre-quantized base')
+    config['model'].update(model_type='gemma4', architecture=architectures[0],
+                           auto_class=architectures[0], attention_implementation='eager')
+    training = config['training']
+    expression = r'.*language_model\.layers\..*\.(q_proj|k_proj|v_proj|o_proj|gate_proj|up_proj|down_proj)'
+    shapes = {}
+    for shard in sorted(path.glob('*.safetensors')):
+        with read_path(shard).open('rb') as stream:
+            prefix = stream.read(8)
+            if len(prefix) != 8:
+                raise ValueError('Truncated original safetensors header')
+            size = struct.unpack('<Q', prefix)[0]
+            if not 2 <= size <= 32 * 1024**2:
+                raise ValueError('Unexpected safetensors header size')
+            header = json.loads(stream.read(size))
+        for name, value in header.items():
+            if name.endswith('.weight') and re.fullmatch(expression, name[:-7]):
+                if name in shapes or len(value['shape']) != 2 or value['dtype'] != 'BF16':
+                    raise ValueError('Unexpected duplicate, shape, or dtype in original LoRA projections')
+                shapes[name] = value['shape']
+    if not shapes:
+        raise ValueError('No supported text LoRA projections in local original weights')
+    training.update(preparation='gemma4-bf16-v1', target_module_regex=expression,
+                    expected_lora_targets=len(shapes),
+                    expected_lora_parameters=training['lora']['r'] * sum(sum(shape) for shape in shapes.values()))
+    # LocalModel still independently verifies the actual loaded NF4 modules,
+    # architecture, KV-sharing projection set, tied BF16 embeddings and rank.
+    return config

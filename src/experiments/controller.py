@@ -12,7 +12,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .storage import atomic_json, atomic_text, load_state, receipts, save_state, verify_receipts
+from .storage import (atomic_json, atomic_text, load_state, receipts, save_state, verify_receipts,
+                      safe_mkdir, assert_storage_safe, safety_failed, StorageSafetyError)
 from src.datasets.quality import digest
 
 STATES = {"PENDING", "RUNNING", "COMPLETED", "FAILED", "INTERRUPTED"}
@@ -73,14 +74,14 @@ class Stage:
 
 class Controller:
     def __init__(self, directory, config, stages, heartbeat_seconds=10800, retries=2):
-        self.root = Path(directory).resolve()
-        self.root.mkdir(parents=True, exist_ok=True)
+        self.root = safe_mkdir(directory)
         self.config, self.stages = config, stages
         self.heartbeat_seconds, self.retries = heartbeat_seconds, retries
         if heartbeat_seconds <= 0 or retries < 0:
             raise ValueError("Invalid monitoring/retry settings")
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
+        self.monitor_error = None
         self.state, recovered = load_state(self.root / "state.json")
         names = [s.name for s in stages]
         if len(set(names)) != len(names):
@@ -116,6 +117,9 @@ class Controller:
             atomic_text(self.root / "status.txt", "\n".join(lines) + "\n")
 
     def event(self, kind, **details):
+        assert_storage_safe()
+        if self.monitor_error is not None:
+            raise self.monitor_error
         with self.lock:
             entry = {"time": utc(), "event": kind, **details}
             self.state["history"].append(entry)
@@ -125,6 +129,10 @@ class Controller:
             save_state(self.root / "state.json", snapshot)
             self.status()
             log.info("%s %s", kind, details)
+            if kind == 'progress':
+                print(f"step={details.get('training_step', '-')} "
+                      f"loss={details.get('loss', '-')} elapsed={int(self.elapsed())}s "
+                      f"checkpoint={self.state['last_checkpoint'] or 'pending'}", flush=True)
 
     def progress(self, **details):
         with self.lock:
@@ -143,8 +151,10 @@ class Controller:
         while not self.stop_event.wait(self.heartbeat_seconds):
             try:
                 self.status()
-            except OSError as exc:
-                log.error("Monitoring write failed (%s); next stage write will retry/fail", type(exc).__name__)
+            except Exception as exc:
+                self.monitor_error = exc
+                self.stop_event.set()
+                return
 
     def run(self, stop_after=None):
         if stop_after is not None and stop_after not in self.state["stages"]:
@@ -188,6 +198,8 @@ class Controller:
                             self.state["status"] = "INTERRUPTED"
                             self.event("stage_interrupted", stage=stage.name)
                             raise
+                        except StorageSafetyError:
+                            raise
                         except Exception as exc:
                             item["state"] = "FAILED"
                             self.state["errors"] += 1
@@ -213,5 +225,6 @@ class Controller:
             monitor.join(timeout=5)
             self.state["elapsed_seconds"] = self.elapsed()
             self.active_start = None
-            save_state(self.root / "state.json", self.state)
-            self.status()
+            if not safety_failed() and self.monitor_error is None:
+                save_state(self.root / "state.json", self.state)
+                self.status()

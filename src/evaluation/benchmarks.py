@@ -6,10 +6,12 @@ import time
 from collections import Counter, defaultdict
 
 from src.datasets.quality import digest
-from src.experiments.storage import atomic_json, read_json
+from src.experiments.storage import atomic_json, read_json, safe_mkdir
 
 
 def category(record):
+    if "src" in record:
+        return record.get("category", "editing")
     if record.get("adapter") == "pubmedqa":
         return "science"
     if record.get("source_split") == "retention":
@@ -18,6 +20,8 @@ def category(record):
 
 
 def objective(record):
+    if "src" in record:
+        return False
     return bool(record.get("options")) or record.get("adapter") == "pubmedqa"
 
 
@@ -54,6 +58,8 @@ def build_plan(outputs, config, seed):
 
 
 def prompt(record):
+    if "src" in record:
+        return record["src"]
     chunks = []
     context = record.get("context", [])
     if context:
@@ -70,6 +76,8 @@ def prompt(record):
 
 
 def reference(record):
+    if "src" in record:
+        return record["tgt"] if "tgt" in record else record["reference"]
     if record.get("options"):
         label = record.get("answer_idx")
         if not isinstance(label, str) or label not in record["options"]:
@@ -98,7 +106,7 @@ def summarize(predictions):
                              "accuracy": correct / len(rows)}
     return {"categories": categories, "qualitative_count": sum(not p["objective"] for p in predictions),
             "unavailable_categories": [k for k in ("domain", "other", "science", "retention") if k not in categories],
-            "qualitative_policy": "Saved for human review; no automatic medical correctness score."}
+            "qualitative_policy": "Saved for human review; no automatic task-quality score."}
 
 
 def compare(baseline, candidate):
@@ -116,7 +124,18 @@ def compare(baseline, candidate):
 
 def evaluate(rows, generate, directory, identity, progress=lambda **kw: None):
     """Atomic per-question cache allows interrupted evaluation to restart safely."""
-    directory.mkdir(parents=True, exist_ok=True)
+    directory = safe_mkdir(directory)
+    summary_path = directory / 'summary.json'
+    if summary_path.exists():
+        saved = read_json(summary_path)
+        if saved.get('identity') != identity or [row['id'] for row in saved.get('predictions', [])] != [row['id'] for row in rows]:
+            raise ValueError('Existing completed evaluation differs; preserve it and investigate')
+        for record, prediction in zip(rows, saved['predictions'], strict=True):
+            envelope = read_json(directory / 'records' / f"{digest(record['id'])}.json")
+            if (envelope['identity'] != digest([identity, record])
+                    or envelope['checksum'] != digest(prediction) or envelope['prediction'] != prediction):
+                raise ValueError('Completed evaluation cache integrity failed')
+        return saved
     predictions = []
     started = time.monotonic()
     for i, record in enumerate(rows):
@@ -129,14 +148,16 @@ def evaluate(rows, generate, directory, identity, progress=lambda **kw: None):
                 if envelope["identity"] == key and envelope["checksum"] == digest(envelope["prediction"]):
                     cached = envelope["prediction"]
             except (OSError, ValueError, KeyError):
-                pass
+                raise ValueError('Existing evaluation record is invalid; preserve it and investigate') from None
+            if cached is None:
+                raise ValueError('Existing evaluation record has mismatched identity or checksum')
         if cached is None:
             then = time.monotonic()
             text, status = generate(record)
             parsed = parse_response(text, record) if objective(record) else None
             cached = {"id": record["id"], "category": category(record), "objective": objective(record),
-                      "question": record["question"], "context": record.get("context"), "options": record.get("options"),
-                      "source": record["source"], "response": text, "parsed": parsed,
+                      "question": prompt(record) if "src" in record else record["question"], "context": record.get("context"), "options": record.get("options"),
+                      "source": record.get("source", "MOV-001 fixed tasks"), "response": text, "parsed": parsed,
                       "reference": reference(record), "correct": parsed is not None and parsed == reference(record),
                       "status": status, "seconds": time.monotonic() - then}
             atomic_json(path, {"identity": key, "checksum": digest(cached), "prediction": cached})

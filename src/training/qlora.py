@@ -7,10 +7,11 @@ import uuid
 from pathlib import Path
 
 from src.evaluation.benchmarks import prompt, reference
-from src.experiments.storage import atomic_json, publish_tree, read_json
+from src.experiments.storage import (atomic_json, publish_tree, read_json, runtime_path,
+                                     assert_storage_safe, valid_tree, read_path)
 from .verification import UpdateCheck, reload_probe, require_loss
 from .checkpoints import latest_checkpoint, publish_checkpoint
-from .recovery import Recovery, rng_fingerprint
+from .recovery import Recovery, rng_fingerprint, training_state
 
 
 def encode_record(tokenizer, record, max_length, template_kwargs):
@@ -66,11 +67,46 @@ def training_cycle(local_model, train_rows, validation_rows, config, work_root, 
                    adapter_parent, identity, progress, previous_adapter=None, compatibility=False, recovery=None):
     from transformers import Trainer, TrainerCallback, TrainerState, TrainingArguments, set_seed
 
+    work_root = runtime_path(work_root)
     started = time.monotonic()
+    continuous = bool(config.get('continuous'))
+    boundary = config.get('stop_at_step', config['max_steps'])
+    if continuous and (compatibility or recovery or previous_adapter or config['max_steps'] != 150
+                       or boundary not in (50, 100, 150) or boundary % config['checkpoint_steps']):
+        raise ValueError('Invalid continuous MOV-001 schedule or adapter-only restart')
     fp16 = config["compute_dtype"] == "float16"
     # A two-step compatibility probe restarts cleanly so gradient/update evidence
     # is collected in the current attempt, even if an earlier probe was interrupted.
-    resume = None if compatibility else latest_checkpoint(checkpoint_root, identity, fp16)
+    if continuous:
+        candidates = []
+        from .checkpoints import checkpoint_complete
+        for candidate in Path(checkpoint_root).glob('checkpoint-*'):
+            candidate = read_path(candidate)
+            if not checkpoint_complete(candidate, fp16) or not valid_tree(candidate, identity):
+                continue
+            if not (candidate / 'continuity.json').is_file():
+                continue
+            try:
+                saved_state = read_json(candidate / 'trainer_state.json')
+                saved_continuity = read_json(candidate / 'continuity.json')
+                if (saved_state['max_steps'] == 150 and saved_state['global_step'] == saved_continuity['step']
+                        and saved_continuity['horizon'] == 150 and saved_continuity.get('rng_sha256')
+                        and saved_continuity.get('training')):
+                    candidates.append((saved_state['global_step'], candidate.name, candidate))
+            except (ValueError, KeyError, TypeError):
+                continue
+        resume = max(candidates)[2] if candidates else None
+    else:
+        resume = None if compatibility else latest_checkpoint(checkpoint_root, identity, fp16)
+    resume_step = read_json(resume / 'trainer_state.json')['global_step'] if resume else 0
+    restore = None
+    if continuous and resume:
+        state = read_json(resume / 'trainer_state.json')
+        restore = read_json(resume / 'continuity.json')
+        if state['max_steps'] != 150 or resume_step > boundary or restore['step'] != resume_step:
+            raise ValueError('Checkpoint horizon/step differs from the continuous schedule')
+    if continuous and boundary > 50 and resume_step < boundary - 50:
+        raise ValueError('Previous continuous segment checkpoint is missing; refusing a fresh restart')
     trial = Recovery(recovery, config, checkpoint_root, identity, resume) if recovery else None
     if trial and (previous_adapter or compatibility):
         raise ValueError("Recovery test requires a separate fresh training cycle")
@@ -95,14 +131,28 @@ def training_cycle(local_model, train_rows, validation_rows, config, work_root, 
     check = UpdateCheck(compatibility or trial is not None)
     mark = local_model.mark
 
+    continuity = {'saved_rng': None, 'rng_restored': not bool(resume),
+                  'optimizer_restored': not bool(resume)}
+
     class MeasuredTrainer(Trainer):
+        def _rotate_checkpoints(self, *args, **kwargs):
+            # Keep every local checkpoint too; cleanup only when its dedicated
+            # runtime TemporaryDirectory exits. Drive publications never rotate.
+            return None
+
         def _save_rng_state(self, *args, **kwargs):
             super()._save_rng_state(*args, **kwargs)
+            if continuous:
+                continuity['saved_rng'] = rng_fingerprint()
             if trial:
                 trial.saved_rng = rng_fingerprint()
 
         def _load_rng_state(self, *args, **kwargs):
             super()._load_rng_state(*args, **kwargs)
+            if continuous and restore:
+                if rng_fingerprint() != restore['rng_sha256']:
+                    raise RuntimeError('Restored RNG state differs from the published checkpoint')
+                continuity['rng_restored'] = True
             if trial and trial.phase == "B":
                 trial.verify_rng()
                 mark("rng_restored", step=trial.start)
@@ -146,21 +196,30 @@ def training_cycle(local_model, train_rows, validation_rows, config, work_root, 
 
     class Persistence(TrainerCallback):
         def on_step_end(self, args, state, control, **kwargs):
-            if state.global_step >= args.max_steps:
+            if state.global_step >= (boundary if continuous else args.max_steps):
                 control.should_save = True
             return control
 
         def on_train_begin(self, args, state, control, model, optimizer, lr_scheduler, **kwargs):
+            assert_storage_safe()
             parameters = matrices(model)
+            if continuous and restore:
+                if training_state(state.global_step, parameters, optimizer, lr_scheduler) != restore['training']:
+                    raise RuntimeError('Restored optimizer/scheduler/adapter state differs from checkpoint')
+                continuity['optimizer_restored'] = True
             if trial:
                 trial.begin(state, parameters, optimizer, lr_scheduler)
             mark("trainer_placed", model=model)
 
         def on_step_begin(self, args, state, control, **kwargs):
+            assert_storage_safe()
             if trial:
                 trial.begin_step(state.global_step)
 
         def on_pre_optimizer_step(self, args, state, control, model, optimizer, **kwargs):
+            assert_storage_safe()
+            if continuous and resume and not all(continuity[key] for key in ('rng_restored', 'optimizer_restored')):
+                raise RuntimeError('Complete checkpoint restoration must precede the next optimizer update')
             check.begin(optimizer, matrices(model))
             mark("before_optimizer", step=state.global_step + 1, gradient_norm=check.norm)
 
@@ -172,10 +231,19 @@ def training_cycle(local_model, train_rows, validation_rows, config, work_root, 
                 trial.end_step(state.global_step + 1)
 
         def on_save(self, args, state, control, model, optimizer, lr_scheduler, **kwargs):
-            source = Path(args.output_dir) / f"checkpoint-{state.global_step}"
+            source = runtime_path(Path(args.output_dir) / f"checkpoint-{state.global_step}")
+            if continuous:
+                if not continuity['saved_rng']:
+                    raise RuntimeError('Checkpoint has no captured RNG state')
+                atomic_json(source / 'continuity.json', {
+                    'step': state.global_step, 'horizon': 150,
+                    'rng_sha256': continuity['saved_rng'],
+                    'training': training_state(state.global_step, matrices(model), optimizer, lr_scheduler)})
             saved = publish_checkpoint(source, checkpoint_root, identity, fp16)
             if trial and trial.saved(saved, state.global_step, matrices(model), optimizer, lr_scheduler):
                 # Set the stop only after publication. The checkpoint retains max_steps=20.
+                control.should_training_stop = True
+            if continuous and state.global_step >= boundary:
                 control.should_training_stop = True
             mark("after_checkpoint", step=state.global_step)
             progress(checkpoint=str(saved), training_step=state.global_step, max_steps=args.max_steps)
@@ -194,9 +262,9 @@ def training_cycle(local_model, train_rows, validation_rows, config, work_root, 
         # The model policy already enabled non-reentrant checkpointing.
         logging_nan_inf_filter=False,
         bf16=config["compute_dtype"] == "bfloat16", fp16=fp16, tf32=False,
-        eval_strategy="no" if trial else "steps", eval_on_start=phase_a,
+        eval_strategy="no" if trial or continuous else "steps", eval_on_start=phase_a,
         eval_steps=config["checkpoint_steps"], save_strategy="steps",
-        save_steps=config["checkpoint_steps"], save_total_limit=2, save_only_model=False,
+        save_steps=config["checkpoint_steps"], save_total_limit=None, save_only_model=False,
         logging_steps=1 if compatibility else config["logging_steps"],
         optim="adamw_torch", lr_scheduler_type="linear", warmup_steps=math.ceil(steps * config["warmup_ratio"]),
         seed=config["seed"], data_seed=config["seed"], dataloader_num_workers=0,
@@ -209,7 +277,7 @@ def training_cycle(local_model, train_rows, validation_rows, config, work_root, 
                               callbacks=[callback])
     try:
         mark("trainer_constructed", model=model)
-        if resume and read_json(resume / "trainer_state.json")["global_step"] >= steps:
+        if resume and resume_step >= (boundary if continuous else steps):
             trainer.state = TrainerState.load_from_json(str(resume / "trainer_state.json"))
             train_metrics = {"train_loss": None, "note": "Checkpoint had already reached the cycle target"}
         else:
@@ -217,7 +285,7 @@ def training_cycle(local_model, train_rows, validation_rows, config, work_root, 
             require_loss(train_metrics, "train_loss")
         evaluation = trial.validation if phase_a else trainer.evaluate()
         global_step, history = trainer.state.global_step, trainer.state.log_history
-        if global_step != (trial.end if trial else steps):
+        if global_step != (trial.end if trial else boundary if continuous else steps):
             raise RuntimeError("Trainer ended before the configured optimizer step count")
         evidence = check.evidence(trial.end - trial.start if trial else steps)
     finally:
@@ -235,6 +303,7 @@ def training_cycle(local_model, train_rows, validation_rows, config, work_root, 
         if phase_a:
             return trial.checkpoint, technical
     with tempfile.TemporaryDirectory() as temporary:
+        runtime_path(temporary)
         mark("before_adapter_save")
         model.save_pretrained(temporary, safe_serialization=True, save_embedding_layers=False)
         tokenizer.save_pretrained(temporary)
@@ -260,7 +329,7 @@ def training_cycle(local_model, train_rows, validation_rows, config, work_root, 
                    "global_step": global_step, "seconds": time.monotonic() - started,
                    "resume_mode": "full_checkpoint" if resume else "new_cycle_from_adapter" if previous_adapter else "fresh_adapter",
                    "resumed_checkpoint": str(resume) if resume else None,
-                   "optimizer_policy": "Restored within a cycle; reset explicitly at each V1-V5 cycle boundary.",
+                   "optimizer_policy": "Continuous Adam/scheduler/RNG restoration; fixed 150-step horizon." if continuous else "Restored within a cycle; reset explicitly at each legacy cycle boundary.",
                    "encoded_train": len(training), "encoded_validation": len(validation),
                    "length_exclusions": {"train": training.excluded, "validation": validation.excluded},
                    "compatibility": evidence,
