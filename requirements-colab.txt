@@ -1,0 +1,10 @@
+# Candidate stack for the saved Gemma 4 configuration, not GPU-validated.
+# Colab supplies CUDA-enabled torch; it must meet library requirements.
+transformers>=5.16.1,<6
+peft>=0.18,<2
+accelerate>=1.10,<2
+bitsandbytes>=0.48,<1
+safetensors>=0.5,<1
+sentencepiece>=0.2,<1
+# Colab/IPython completion dependency missing in the observed runtime.
+jedi>=0.19,<1

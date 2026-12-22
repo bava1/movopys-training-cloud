@@ -1,0 +1,33 @@
+{
+  "experiment": "EXP-001",
+  "status": "provisional dataset design; medical suitability requires review",
+  "seed": 42,
+  "validation_fraction": 0.1,
+  "filter_training_topics": true,
+  "near_duplicates": {"threshold": 0.85, "candidate_limit": 2000},
+  "targets": {"domain": 50, "other": 50, "retention": 50, "open": 20, "science": 20},
+  "topics": {
+    "type_2_diabetes": ["\\btype[ -]?(2|ii) diabet", "\\bdiabet(es|ic)\\b"],
+    "insulin_resistance": ["\\binsulin resistance\\b", "\\bmetabolic syndrome\\b"],
+    "glucose_metabolism": ["\\bglucose\\b", "\\bglyc(a|e)emi", "\\bhba1c\\b"],
+    "endocrinology": ["\\bendocrin", "\\bthyroid\\b", "\\badrenal\\b", "\\bpituitary\\b"],
+    "complications": ["\\bdiabetic (neuropathy|nephropathy|retinopathy|foot)\\b"],
+    "pharmacology": ["\\bmetformin\\b", "\\binsulin\\b", "\\bsglt[ -]?2\\b", "\\bglp[ -]?1\\b", "\\bsulfonylurea"],
+    "prevention": ["\\bprediabet", "\\bdiabetes prevention\\b", "\\bprevent(ing|ion of)? (type 2 )?diabetes\\b"]
+  },
+  "sources": [
+    {"name": "MedQuAD", "adapter": "medquad_jsonl", "path": "datasets/processed/medquad_parsed.jsonl", "split": "unsplit", "version": "local prior extraction; raw repository 577bd37b96c02d1833b2c9eed2de9f96964e96cb; extraction procedure unverified"},
+    {"name": "MedQA", "adapter": "medqa", "path": "datasets/raw/MedQA/train.jsonl", "split": "train", "version": "local copy; upstream revision unverified"},
+    {"name": "MedQA", "adapter": "medqa", "path": "datasets/raw/MedQA/validation.jsonl", "split": "validation", "version": "local copy; upstream revision unverified"},
+    {"name": "MedQA", "adapter": "medqa", "path": "datasets/raw/MedQA/test.jsonl", "split": "test", "version": "local copy; upstream revision unverified"},
+    {"name": "PubMedQA", "adapter": "pubmedqa", "path": "datasets/raw/PubMedQA/data/ori_pqal.json", "split": "unsplit", "test_ids": "datasets/raw/PubMedQA/data/test_ground_truth.json", "version": "1cbae8e92f72f20c8d3747cbb3bf5bc53554d997"},
+    {"name": "MMLU_nonmedical", "adapter": "mmlu_csv", "path": "datasets/raw/MMLU/test/*_test.csv", "split": "retention", "version": "not available; pin revision before use", "subjects": ["abstract_algebra", "formal_logic", "high_school_mathematics", "high_school_computer_science", "world_religions", "high_school_world_history"]}
+  ],
+  "inspection": [
+    {"name": "MedQuAD", "path": "datasets/raw/MedQuAD", "adapter": "medquad_xml", "version": "577bd37b96c02d1833b2c9eed2de9f96964e96cb", "source": "local repository and its readme/license"},
+    {"name": "MedQA", "path": "datasets/raw/MedQA", "adapter": "medqa", "source": "local JSONL files; upstream revision unverified"},
+    {"name": "PubMedQA", "path": "datasets/raw/PubMedQA", "adapter": "pubmedqa", "version": "1cbae8e92f72f20c8d3747cbb3bf5bc53554d997", "source": "local repository README and data"},
+    {"name": "previous_processing", "path": "datasets/processed", "adapter": "medquad_jsonl", "source": "local previous processing; not a validated corpus"},
+    {"name": "MMLU_nonmedical", "path": "datasets/raw/MMLU", "adapter": "mmlu_csv", "source": "missing; acquisition requires separate authorization"}
+  ]
+}

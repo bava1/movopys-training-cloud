@@ -1,0 +1,52 @@
+{
+  "experiment": "EXP-001-runtime007",
+  "seed": 42,
+  "dataset_config_path": "experiments/EXP-001/datasets.json",
+  "model": {
+    "id": "google/medgemma-2-E4B-it",
+    "path": "models/medgemma-2-E4B-it",
+    "model_type": "gemma4",
+    "architecture": "Gemma4ForConditionalGeneration",
+    "auto_class": "AutoModelForImageTextToText",
+    "attention_implementation": "eager",
+    "template_kwargs": {"enable_thinking": false}
+  },
+  "resources": {"compute_dtype": "bfloat16", "minimum_free_gpu_gib": 16, "minimum_storage_gib": 20},
+  "training": {
+    "preparation": "gemma4-bf16-v1",
+    "expected_lora_targets": 258,
+    "expected_lora_parameters": 17440768,
+    "max_length": 1024,
+    "batch_size": 1,
+    "gradient_accumulation_steps": 8,
+    "learning_rate": 0.0002,
+    "warmup_ratio": 0.03,
+    "max_steps": 20,
+    "interrupt_after": 10,
+    "validation_records": 8,
+    "checkpoint_steps": 5,
+    "logging_steps": 1,
+    "gradient_checkpointing": true,
+    "lora": {"r": 8, "alpha": 16, "dropout": 0.05},
+    "target_module_regex": ".*language_model\\.layers\\..*\\.(q_proj|k_proj|v_proj|o_proj|gate_proj|up_proj|down_proj)",
+    "compatibility_steps": 2,
+    "compatibility_max_length": 512
+  },
+  "evaluation": {
+    "validation_targets": {"domain": 50, "other": 50, "science": 20},
+    "holdout_fraction": 0.5,
+    "qualitative": true,
+    "max_prompt_tokens": 2048,
+    "max_new_tokens": 16,
+    "loss_max_records": 128,
+    "final_version": "V1",
+    "regression_warning_drop": 0.05
+  },
+  "runner": {
+    "versions": ["V1"],
+    "final_evaluation": false,
+    "heartbeat_seconds": 10800,
+    "retries": 0,
+    "fail_on_matching_truncation": false
+  }
+}
