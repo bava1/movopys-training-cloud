@@ -1,5 +1,7 @@
 # <Experiment identifier> — <Title>
 
+- **Project:** Movopys Training Cloud — Ukrainian Literary LLM Fine-Tuning Laboratory
+- **Identifier:** <new MOV-* identifier; do not reuse inherited EXP-001 identifiers>
 - **Status:** <planned / running / completed / paused>
 - **Date:** <YYYY-MM-DD; include run dates as needed>
 
@@ -8,6 +10,8 @@ Use `Not run` for missing results and `Not applicable` where appropriate. Preser
 ## Research objective
 
 <Question to answer and scope.>
+
+Specify one Ukrainian literary task: generation, editing/style, dialogue, correction of Russianisms, or translation. State the method (CPT, SFT, LoRA/QLoRA) and verify backend support separately.
 
 ## Research hypothesis
 
@@ -28,6 +32,8 @@ Use `Not run` for missing results and `Not applicable` where appropriate. Preser
 ## Success criteria
 
 <Predefined metrics, baseline comparisons, minimum improvements, regression limits, and checkpoint selection criteria.>
+
+Include Ukrainian naturalness, literary/style quality, meaning preservation where applicable, a human review rubric, and retained-capability checks. Group related works, excerpts, and translation pairs across splits.
 
 ## Baseline results
 
@@ -60,6 +66,10 @@ Use `Not run` for missing results and `Not applicable` where appropriate. Preser
 ## Limitations
 
 <Data coverage, evaluation uncertainty, reproducibility constraints, and applicability limits.>
+
+## Adapter handoff to Movopys
+
+<Drive artifact location, base-model/tokenizer revisions, adapter configuration, dependency versions, evaluation record, intended local runtime, and local compatibility results. Mark unverified export or deployment as Not run.>
 
 ## Conclusions
 

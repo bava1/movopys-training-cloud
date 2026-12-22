@@ -1,5 +1,8 @@
 # Agent instructions
 
+- Current project: Movopys Training Cloud (`movopys-training-cloud`), the Ukrainian Literary LLM Fine-Tuning Laboratory within Movopys. Focus on Ukrainian literary language and AI-assisted creative writing.
+- Preserve BavaVita medical experiments and audits as historical assets, not default Movopys specifications.
+- Use separate `MovopysTrainingCloud` persistent storage and new `MOV-*` experiment identifiers. Never reuse BavaVita data or results implicitly.
 - Write agent-facing technical documentation in English. Keep implementation and documentation concise; minimize unnecessary AI token consumption.
 - Follow the agreed experiment specification. Do not expand scope without user approval or introduce unnecessary infrastructure.
 - Keep reusable research logic separate from model-specific components and platform operations. Reuse established libraries where appropriate.

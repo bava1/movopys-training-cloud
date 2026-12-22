@@ -70,7 +70,7 @@ def write_recovery_report(root, config, controller):
 <h1>{html.escape(config['experiment'])} · Recovery verified</h1>
 <p>Full checkpoint restored in a fresh process. Adapter weights, Adam moments and counters, scheduler,
 learning rate and RNG matched. Adapter reload and basic generation passed. This test measures technical
-continuity only. It establishes no medical improvement.</p>
+continuity only. It establishes no task-quality improvement.</p>
 <table><tr><th>Phase</th><th>Steps</th><th>Train loss</th><th>Validation loss at step</th>
 <th>Tokens</th><th>s/step</th><th>tokens/s</th><th>Peak allocated GiB</th><th>Peak reserved GiB</th></tr>
 {''.join(rows)}</table>

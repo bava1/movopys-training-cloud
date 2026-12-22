@@ -1,4 +1,8 @@
-# Dataset tools
+# Movopys Training Cloud dataset tools
+
+For new Ukrainian literary experiments, use separate `./MovopysTrainingCloud` storage (Colab: `/content/drive/MyDrive/MovopysTrainingCloud`) and a reviewed `MOV-*` dataset configuration. No literary dataset configuration is supplied yet. Record provenance, revisions, licenses, and grouping of related works, excerpts, and translation pairs before preparation. Generic JSONL readers exist; literary/CPT preparation and evaluation policies still need adaptation.
+
+The commands and medical source policies below document the **inherited BavaVita workflow**. They are historical examples, not current Movopys defaults or authorization to prepare medical data. Do not copy EXP-001 settings into the literary experiment. See [components requiring replacement](INHERITED_COMPONENTS.md).
 
 Implemented with the Python standard library; tested on Python 3.11.9. No dependency installation, network access, model access, or notebook is required. Run commands from the repository root.
 

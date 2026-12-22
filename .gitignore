@@ -48,6 +48,7 @@ checkpoints/
 adapters/
 
 # Local data and large generated outputs; keep source/configuration directories tracked
+/MovopysTrainingCloud/
 /BavaVitaLab/
 /data/
 /datasets/

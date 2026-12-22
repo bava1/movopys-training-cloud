@@ -33,13 +33,13 @@ def write_report(directory, report):
             if not row["objective"]:
                 qualitative.append(f"<details><summary>{escape(version)}: {escape(row['question'])}</summary>"
                                    f"<p>Reference: {escape(row['reference'])}</p><pre>{escape(row['response'])}</pre>"
-                                   "<p>Unscored; medical review required.</p></details>")
-    content = ("<!doctype html><html lang='en'><meta charset='utf-8'><title>BavaVita experiment report</title>"
+                                   "<p>Unscored; independent human review required.</p></details>")
+    content = ("<!doctype html><html lang='en'><meta charset='utf-8'><title>Movopys Training Cloud experiment report</title>"
                "<style>body{font:16px system-ui;max-width:1100px;margin:2rem auto;padding:1rem}"
                "table{border-collapse:collapse;width:100%;margin:1rem 0}td,th{border:1px solid #ccc;padding:.4rem}"
                "pre{white-space:pre-wrap;overflow-wrap:anywhere}summary{cursor:pointer}</style>"
                f"<h1>{escape(report['experiment'])}</h1><p>Status: {escape(report['status'])}</p>"
-               "<p>Research experiment. Structural quality and loss do not establish medical correctness. "
+               "<p>Research experiment. Structural quality and loss do not establish task quality. "
                "Missing categories are unavailable, never passed. Retention changes indicate possible forgetting; "
                "they cannot establish or rule out catastrophic forgetting on absent capabilities.</p>"
                "<h2>Repeated monitoring (fixed validation questions)</h2><table><tr><th>Version</th><th>Category</th>"

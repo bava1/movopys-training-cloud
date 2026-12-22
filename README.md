@@ -1,51 +1,48 @@
-# AI BavaVita
+# Movopys Training Cloud
 
-A lightweight research repository for reproducible LLM training and fine-tuning experiments in a personal AI laboratory. The goal is to measure model changes, preserve results, and gradually automate useful research steps.
+**Ukrainian Literary LLM Fine-Tuning Laboratory** · Parent project: **Movopys**
+
+Repository: [movopys-training-cloud](https://github.com/bava1/movopys-training-cloud). An independent research environment for adapting language models with external compute and preparing adapters for local use in Movopys. Its infrastructure originates from BavaVita, a medical LLM laboratory; historical experiment assets remain preserved.
+
+## Research scope
+
+- Ukrainian literary text generation, literary editing, and stylistic improvement.
+- Natural Ukrainian dialogue, correction of Russianisms and unnatural constructions, and literary translation into Ukrainian.
+- Continued Pretraining (CPT), Supervised Fine-Tuning (SFT), LoRA/QLoRA adapters, dataset preparation and validation, model evaluation, and comparative experiments.
+
+These are research objectives. The inherited implementation provides a model-specific QLoRA workflow. Generic CPT, arbitrary model support, literary evaluation, and local Movopys integration are not implemented.
 
 ## Current status
 
-Implemented: dataset inspection/preparation/validation, reproducible benchmark construction, a persistent experiment controller, QLoRA training, objective/qualitative evaluation, checkpoint recovery, Drive status reporting, and a Colab entry notebook. See [dataset commands and limits](docs/DATASETS.md) and [Colab launch/resume instructions](notebooks/README.md).
+Preserved infrastructure includes model loading, dataset inspection/preparation/validation, experiment management, baseline and post-training evaluation, checkpoints, recovery, logging, and JSON/HTML reports. Existing configurations target MedGemma and medical QA; they are not approved Movopys experiments. No literary model or corpus is selected, and no training was run during initialization.
 
-Validation is limited to CPU fixtures, state/recovery simulations, syntax checks, and notebook structure. Real-corpus preparation, model loading/inference, GPU compatibility, and cloud training have not been executed. The candidate GPU dependencies are listed in `requirements-colab.txt`; they are installed only when the user runs the notebook.
+The new [Colab notebook](notebooks/Movopys-Training-Cloud.ipynb) uses isolated Movopys defaults and stops until an experiment configuration is supplied. See [setup instructions](notebooks/README.md) and the [inherited component inventory](docs/INHERITED_COMPONENTS.md).
 
-The first experiment is **BavaVita EXP-001 — Controlled Medical Fine-Tuning**, using **Google MedGemma 2 E4B IT**. Its [dataset design](experiments/EXP-001/DATASET_DESIGN.md) covers type 2 diabetes and related endocrinology; [runner configuration](experiments/EXP-001/runner.json) supplies provisional pilot settings. Clinical success criteria and broad retention coverage remain unverified. Medical applications and MedGemma do not define the repository's long-term scope.
+## Workflow
 
-For the Task 006 memory probe, push the implementation yourself and open the updated [Colab notebook](notebooks/BavaVita-AutoTraining-001.ipynb) on a fresh L4. Follow the [restart and recovery guide](notebooks/README.md). Defaults create `EXP-001-runtime006`, check the original EXP-001 prepared data for read-only reuse and stop at `qlora_compatibility`. Full training requires separate validation and authorization.
+1. Keep source, reviewed configuration, and specifications in GitHub. The user performs commits, tags, and pushes.
+2. Select models and datasets from Hugging Face or other approved sources; record revisions, provenance, licenses, and access restrictions. Acquisition is a separate authorized step.
+3. Use Google Colab for initial compute and `MyDrive/MovopysTrainingCloud/` on Google Drive for persistent models, datasets, checkpoints, adapters, and results. Local storage uses `./MovopysTrainingCloud/`, excluded from Git.
+4. Agree on a specification using the [experiment template](docs/EXPERIMENT_TEMPLATE.md), with independent training, validation, and final test splits. Group related works and excerpts to prevent leakage.
+5. Evaluate the unchanged model, train only after authorization, compare validation results, detect regressions and forgetting, then evaluate the selected adapter on the held-out test set. Preserve versions, seeds, configuration, and results.
+6. Preserve the adapter with its base-model revision, tokenizer, configuration, and evaluation record for later local use in Movopys. Validate local compatibility separately; automated export/deployment is not implemented. Never overwrite original weights.
 
 ## Structure
 
 ```text
-AGENTS.md                     Permanent coding-agent instructions
-README.md                     Project overview
-.gitignore                    Local and generated artifact exclusions
-docs/
-    PROJECT.md                Research concept and architecture
-    EXPERIMENT_TEMPLATE.md    Reusable experiment record
-    DATASETS.md               Dataset tool usage and limits
-configs/                      Future experiment configurations
-notebooks/                    Colab entry notebook and launch/resume guide
-src/
-    datasets/                 Dataset inspection, preparation, and validation
-    experiments/              Persistent stage controller and workflow
-    training/                 Local model loading, QLoRA, and checkpoints
-    evaluation/               Fixed benchmarks, scoring, paired comparisons
-    reporting/                JSON and self-contained HTML reports
-    runtime/                  Colab dependency/resource checks
-experiments/
-    EXP-001/                  Dataset configuration and inspection findings
+AGENTS.md                  Agent instructions
+configs/                   Future reviewed Movopys configurations
+docs/PROJECT.md            Purpose, architecture, development plan
+docs/DATASETS.md           Dataset tools and inherited limitations
+docs/INHERITED_COMPONENTS.md  Components awaiting literary adaptation
+notebooks/                 Movopys entry point and historical BavaVita notebook
+src/datasets/              Inspection, preparation, validation
+src/experiments/           Persistent controller and experiment workflow
+src/training/              Model loading, QLoRA, checkpoints, recovery
+src/evaluation/            Benchmarks, scoring, paired comparisons
+src/reporting/             JSON and HTML reports
+src/runtime/               Colab dependency/resource checks
+experiments/EXP-001*/      Preserved BavaVita experiment assets
 ```
 
-Empty directories contain `.gitkeep` placeholders.
-
-## Intended workflow
-
-1. Agree on an experiment specification and copy the [experiment template](docs/EXPERIMENT_TEMPLATE.md) into its experiment directory.
-2. Record data provenance and create isolated training, validation, and final test splits.
-3. Evaluate the base model and define measurable success and regression criteria.
-4. Fine-tune, evaluate intermediate checkpoints using validation data, and preserve checkpoints externally.
-5. Evaluate the selected model on the held-out final test set; report improvements, regressions, limitations, and resource usage.
-6. Preserve the experiment record, configuration, dependency versions, and seeds for reproducibility.
-
-Google Colab is the initial execution environment. Future portability to Kaggle, RunPod, cloud GPU servers, and compatible local environments remains a design objective; no integrations for those platforms are implemented.
-
-See [the project concept](docs/PROJECT.md) for details. Keep credentials, private datasets, weights, and large generated artifacts outside Git. Commits, tags, and pushes are performed by the user.
+Keep credentials, private data, weights, and generated artifacts outside Git. Dependencies remain unchanged in `requirements-colab.txt`; actual compatibility must be established for the selected literary model. No cloud session, installation, download, or training is part of initialization.
