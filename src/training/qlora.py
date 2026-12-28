@@ -286,7 +286,7 @@ def training_cycle(local_model, train_rows, validation_rows, config, work_root, 
         logging_steps=1 if compatibility else config["logging_steps"],
         optim="adamw_torch", lr_scheduler_type="linear", warmup_steps=math.ceil(steps * config["warmup_ratio"]),
         seed=config["seed"], data_seed=config["seed"], dataloader_num_workers=0,
-        report_to="none", remove_unused_columns=False, prediction_loss_only=True, disable_tqdm=False)
+        report_to="none", remove_unused_columns=False, prediction_loss_only=True, disable_tqdm=continuous)
     set_seed(config["seed"])
     mark("before_trainer")
     callback = Persistence()
