@@ -55,11 +55,14 @@ def configure_storage(project, experiment, runtime):
     global _POLICY, _AUDIT_INSTALLED
     assert_storage_safe()
     project, experiment, runtime = map(clean_path, (project, experiment, runtime))
-    if (project != Path('/content/drive/MyDrive/MovopysTrainingCloud')
-            or experiment != project / 'experiments/MOV-001'
-            or not project.is_dir() or not runtime.is_dir()
-            or not runtime.is_relative_to(Path('/content')) or runtime.is_relative_to(_DRIVE)):
-        fail_storage('Invalid project, experiment, or dedicated Colab runtime storage')
+    mounted = project.is_relative_to(_DRIVE)
+    if (project.name != 'MovopysTrainingCloud' or not project.is_dir() or not runtime.is_dir()
+            or experiment not in (project / 'experiments/MOV-001', project / 'experiments/MOV-001-pilot')
+            or runtime.is_relative_to(project) or project.is_relative_to(runtime)
+            or runtime.is_relative_to(_DRIVE)
+            or (mounted and (project != _DRIVE / 'MyDrive/MovopysTrainingCloud'
+                             or not runtime.is_relative_to(Path('/content'))))):
+        fail_storage('Invalid project, experiment, or dedicated runtime storage')
     if _POLICY is not None:
         if (_POLICY['project'], _POLICY['experiment'], _POLICY['runtime']) != (project, experiment, runtime):
             fail_storage('Storage policy changed in a live process; use a fresh runtime')
@@ -145,6 +148,10 @@ def _audit_path(path, dir_fd=None):
     return path
 
 
+def _persistent(path):
+    return path.is_relative_to(_DRIVE) or (_POLICY and path.is_relative_to(_POLICY['project']))
+
+
 def _storage_audit(event, args):
     # Catch inherited Python I/O too; native model serialization is restricted
     # to runtime_path(), then copied through guarded publication below.
@@ -153,19 +160,19 @@ def _storage_audit(event, args):
         writing = (isinstance(mode, str) and any(c in mode for c in 'wax+')) or (flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND))
         if writing:
             candidate = clean_path(path)
-            if candidate.is_relative_to(_DRIVE):
+            if _persistent(candidate):
                 write_path(candidate, append=bool(flags & os.O_APPEND))
     elif event in ('os.remove', 'os.rmdir', 'shutil.rmtree'):
         path = _audit_path(args[0], args[1] if event != 'shutil.rmtree' and len(args) > 1 else None)
         candidate = clean_path(path)
-        if candidate.is_relative_to(_DRIVE):
+        if _persistent(candidate):
             fail_storage('Deleting files or directories on mounted Google Drive is forbidden')
         if _POLICY is not None and not candidate.is_relative_to(_POLICY['runtime']):
             fail_storage('Temporary cleanup outside the dedicated runtime directory is forbidden')
     elif event in ('os.rename', 'os.replace'):
         source = clean_path(_audit_path(args[0], args[2] if len(args) > 2 else None))
         target = clean_path(_audit_path(args[1], args[3] if len(args) > 3 else None))
-        if source.is_relative_to(_DRIVE) or target.is_relative_to(_DRIVE):
+        if _persistent(source) or _persistent(target):
             if not (source.name.endswith('.tmp') or '.partial-' in source.name):
                 fail_storage('Only experiment-owned temporary publications may be renamed on Drive')
             # A temporary source is already inside the writable experiment; existing
@@ -177,16 +184,16 @@ def _storage_audit(event, args):
             write_path(target)
     elif event == 'os.mkdir':
         candidate = clean_path(_audit_path(args[0], args[2] if len(args) > 2 else None))
-        if candidate.is_relative_to(_DRIVE):
+        if _persistent(candidate):
             # mkdir(exist_ok=True) may probe existing parents without mutating them.
             if not candidate.is_dir():
                 write_path(candidate, directory=True)
     elif event in ('os.symlink', 'os.link'):
-        if any(clean_path(value).is_relative_to(_DRIVE) for value in args[:2]):
+        if any(_persistent(clean_path(value)) for value in args[:2]):
             fail_storage('Creating links on mounted storage is forbidden')
     elif event in ('os.chmod', 'os.utime', 'os.truncate'):
         candidate = clean_path(args[0])
-        if candidate.is_relative_to(_DRIVE):
+        if _persistent(candidate):
             write_path(candidate, metadata=event in ('os.chmod', 'os.utime'))
 
 

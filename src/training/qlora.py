@@ -71,8 +71,8 @@ def training_cycle(local_model, train_rows, validation_rows, config, work_root, 
     started = time.monotonic()
     continuous = bool(config.get('continuous'))
     boundary = config.get('stop_at_step', config['max_steps'])
-    if continuous and (compatibility or recovery or previous_adapter or config['max_steps'] != 150
-                       or boundary not in (50, 100, 150) or boundary % config['checkpoint_steps']):
+    if continuous and (compatibility or recovery or previous_adapter or config['max_steps'] not in (6, 150)
+                       or boundary not in [config['version_steps'][v] for v in ('V1', 'V2', 'V3')] or boundary % config['checkpoint_steps']):
         raise ValueError('Invalid continuous MOV-001 schedule or adapter-only restart')
     fp16 = config["compute_dtype"] == "float16"
     # A two-step compatibility probe restarts cleanly so gradient/update evidence
@@ -82,15 +82,18 @@ def training_cycle(local_model, train_rows, validation_rows, config, work_root, 
         from .checkpoints import checkpoint_complete
         for candidate in Path(checkpoint_root).glob('checkpoint-*'):
             candidate = read_path(candidate)
-            if not checkpoint_complete(candidate, fp16) or not valid_tree(candidate, identity):
+            if not valid_tree(candidate, identity):
                 continue
             if not (candidate / 'continuity.json').is_file():
                 continue
             try:
                 saved_state = read_json(candidate / 'trainer_state.json')
                 saved_continuity = read_json(candidate / 'continuity.json')
-                if (saved_state['max_steps'] == 150 and saved_state['global_step'] == saved_continuity['step']
-                        and saved_continuity['horizon'] == 150 and saved_continuity.get('rng_sha256')
+                saved_precision = saved_continuity.get('compute_dtype', 'bfloat16')
+                if not checkpoint_complete(candidate, saved_precision == 'float16'):
+                    raise ValueError('Incomplete source precision checkpoint')
+                if (saved_state['max_steps'] == config['max_steps'] and saved_state['global_step'] == saved_continuity['step']
+                        and saved_continuity['horizon'] == config['max_steps'] and saved_continuity.get('rng_sha256')
                         and saved_continuity.get('training')):
                     candidates.append((saved_state['global_step'], candidate.name, candidate))
             except (ValueError, KeyError, TypeError):
@@ -103,9 +106,9 @@ def training_cycle(local_model, train_rows, validation_rows, config, work_root, 
     if continuous and resume:
         state = read_json(resume / 'trainer_state.json')
         restore = read_json(resume / 'continuity.json')
-        if state['max_steps'] != 150 or resume_step > boundary or restore['step'] != resume_step:
+        if state['max_steps'] != config['max_steps'] or resume_step > boundary or restore['step'] != resume_step:
             raise ValueError('Checkpoint horizon/step differs from the continuous schedule')
-    if continuous and boundary > 50 and resume_step < boundary - 50:
+    if continuous and resume_step < boundary - config['cycle_optimizer_steps']:
         raise ValueError('Previous continuous segment checkpoint is missing; refusing a fresh restart')
     trial = Recovery(recovery, config, checkpoint_root, identity, resume) if recovery else None
     if trial and (previous_adapter or compatibility):
@@ -135,6 +138,13 @@ def training_cycle(local_model, train_rows, validation_rows, config, work_root, 
                   'optimizer_restored': not bool(resume)}
 
     class MeasuredTrainer(Trainer):
+        def _load_scaler(self, checkpoint):
+            # BF16 has no loss scaler. On precision changes use the destination
+            # precision's fresh scaler while restoring all other Trainer state.
+            if restore and restore.get('compute_dtype', 'bfloat16') != config['compute_dtype']:
+                return
+            return super()._load_scaler(checkpoint)
+
         def _rotate_checkpoints(self, *args, **kwargs):
             # Keep every local checkpoint too; cleanup only when its dedicated
             # runtime TemporaryDirectory exits. Drive publications never rotate.
@@ -236,7 +246,7 @@ def training_cycle(local_model, train_rows, validation_rows, config, work_root, 
                 if not continuity['saved_rng']:
                     raise RuntimeError('Checkpoint has no captured RNG state')
                 atomic_json(source / 'continuity.json', {
-                    'step': state.global_step, 'horizon': 150,
+                    'step': state.global_step, 'horizon': config['max_steps'], 'compute_dtype': config['compute_dtype'],
                     'rng_sha256': continuity['saved_rng'],
                     'training': training_state(state.global_step, matrices(model), optimizer, lr_scheduler)})
             saved = publish_checkpoint(source, checkpoint_root, identity, fp16)
@@ -329,7 +339,7 @@ def training_cycle(local_model, train_rows, validation_rows, config, work_root, 
                    "global_step": global_step, "seconds": time.monotonic() - started,
                    "resume_mode": "full_checkpoint" if resume else "new_cycle_from_adapter" if previous_adapter else "fresh_adapter",
                    "resumed_checkpoint": str(resume) if resume else None,
-                   "optimizer_policy": "Continuous Adam/scheduler/RNG restoration; fixed 150-step horizon." if continuous else "Restored within a cycle; reset explicitly at each legacy cycle boundary.",
+                   "optimizer_policy": "Continuous Adam/scheduler/RNG restoration; fixed experiment horizon." if continuous else "Restored within a cycle; reset explicitly at each legacy cycle boundary.",
                    "encoded_train": len(training), "encoded_validation": len(validation),
                    "length_exclusions": {"train": training.excluded, "validation": validation.excluded},
                    "compatibility": evidence,

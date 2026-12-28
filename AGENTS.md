@@ -15,3 +15,8 @@
 - Do not install heavy dependencies, download large models, execute training, or perform long-running tests without approval. Lightweight targeted checks are allowed.
 - Provide commands for manual execution when necessary.
 - Git commits, tags, and pushes are performed by the user.
+
+- End each completed work cycle with a suggested Git commit title. The user creates commits manually.
+- Inspect local files and manifests first. Search external catalogs or request Hub metadata only within a requested research task. Treat downloads, installation, and execution as distinct actions within the authorized scope.
+- Preserve Drive mounting before persistent input access, offline model/data loading, experiment settings, checkpoints, and recovery when editing Colab notebooks. Update the launch guide and run the local notebook regression checks.
+- Select GPU precision from the assigned device through shared Python code. Record the effective profile per session. Validate fresh starts and checkpoint handoffs separately on real hardware before claiming support.

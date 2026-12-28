@@ -76,7 +76,7 @@ class QLoRABackend:
                   "seed": self.config["seed"] + (0 if compatibility or recovery or self.config["training"].get("continuous") else int(version[1:])),
                   "template_kwargs": self.config["model"]["template_kwargs"]}
         if config.get('continuous'):
-            config['stop_at_step'] = 50 * int(version[1:])
+            config['stop_at_step'] = config['version_steps'][version]
         if recovery:
             recovery = {**recovery, "generation": self.generation_settings()}
         return training_cycle(self.local, train, validation, config, work, checkpoints, adapters,
@@ -151,6 +151,8 @@ def configure_movopys_model(storage_root, config):
                            auto_class=architectures[0], attention_implementation='eager')
     training = config['training']
     expression = r'.*language_model\.layers\..*\.(q_proj|k_proj|v_proj|o_proj|gate_proj|up_proj|down_proj)'
+    text_config = transformers.AutoConfig.from_pretrained(
+        str(path), local_files_only=True, trust_remote_code=False).get_text_config()
     shapes = {}
     for shard in sorted(path.glob('*.safetensors')):
         with read_path(shard).open('rb') as stream:
@@ -163,6 +165,9 @@ def configure_movopys_model(storage_root, config):
             header = json.loads(stream.read(size))
         for name, value in header.items():
             if name.endswith('.weight') and re.fullmatch(expression, name[:-7]):
+                layer = int(name.split('.layers.')[1].split('.')[0])
+                if text_config.kv_sharing_modes[layer] == 'reuse' and name.endswith(('.k_proj.weight', '.v_proj.weight')):
+                    continue
                 if name in shapes or len(value['shape']) != 2 or value['dtype'] != 'BF16':
                     raise ValueError('Unexpected duplicate, shape, or dtype in original LoRA projections')
                 shapes[name] = value['shape']

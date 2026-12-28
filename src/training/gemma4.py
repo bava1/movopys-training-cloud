@@ -7,13 +7,13 @@ from collections import Counter
 POLICY = "gemma4-bf16-v1"
 
 
-def embedding_storage(model):
+def embedding_storage(model, precision="bfloat16"):
     import torch
 
     text = model.model.language_model
     tables = (text.embed_tokens.weight, text.embed_tokens_per_layer.weight)
-    if any(p.dtype != torch.bfloat16 or p.requires_grad for p in tables):
-        raise RuntimeError("Expected two frozen BF16 embedding tables")
+    if any(p.dtype != getattr(torch, precision) or p.requires_grad for p in tables):
+        raise RuntimeError("Unexpected frozen embedding precision or gradient setting")
     if model.get_output_embeddings().weight.data_ptr() != tables[0].data_ptr():
         raise RuntimeError("Token embedding and output head must remain tied")
     return tuple(p.data_ptr() for p in tables)
@@ -23,7 +23,7 @@ def prepare(model, config):
     if config["preparation"] != POLICY or model.config.model_type != "gemma4":
         raise ValueError("Unsupported Gemma training preparation policy")
     model.requires_grad_(False)
-    storage = embedding_storage(model)
+    storage = embedding_storage(model, config.get("embedding_dtype", "bfloat16"))
     model.config.use_cache = False
     model.config.get_text_config().use_cache = False
     # Gemma computes RMS normalization in FP32. Keep only its small text scales there.
@@ -39,7 +39,7 @@ def prepare(model, config):
             active = model.is_gradient_checkpointing
         if not active:
             raise RuntimeError("Activation checkpointing did not activate")
-    if storage != embedding_storage(model):
+    if storage != embedding_storage(model, config.get("embedding_dtype", "bfloat16")):
         raise RuntimeError("Preparation replaced embedding storage")
     return storage
 
@@ -87,7 +87,7 @@ def verify_adapter(model, targets, config, storage):
     import torch
 
     base = model.get_base_model()
-    if storage != embedding_storage(base):
+    if storage != embedding_storage(base, config.get("embedding_dtype", "bfloat16")):
         raise RuntimeError("Adapter injection replaced embedding storage")
     expected = set()
     for name in targets:

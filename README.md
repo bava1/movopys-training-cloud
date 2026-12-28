@@ -14,9 +14,7 @@ These are research objectives. The inherited implementation provides a model-spe
 
 ## Current status
 
-Preserved infrastructure includes model loading, dataset inspection/preparation/validation, experiment management, baseline and post-training evaluation, checkpoints, recovery, logging, and JSON/HTML reports. Existing configurations target MedGemma and medical QA; they are not approved Movopys experiments. No literary model or corpus is selected, and no training was run during initialization.
-
-The new [Colab notebook](notebooks/Movopys-Training-Cloud.ipynb) uses isolated Movopys defaults and stops until an experiment configuration is supplied. See [setup instructions](notebooks/README.md) and the [inherited component inventory](docs/INHERITED_COMPONENTS.md).
+MOV-001 adapts Gemma 4 E4B IT on Spivavtor Ukrainian grammar correction. The training notebook defaults to preflight and offers an isolated recovery pilot and an explicit full run. See the [launch guide](notebooks/README.md) for network access, GPU profiles and the handoff procedure. Historical medical experiments remain available in the [inherited inventory](docs/INHERITED_COMPONENTS.md).
 
 ## Workflow
 

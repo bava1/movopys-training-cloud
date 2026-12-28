@@ -387,23 +387,35 @@ class MovopysExperiment:
         from src.training.backend import QLoRABackend, configure_movopys_model
 
         self.storage = Path(storage_root)
-        self.root = self.storage / 'experiments/MOV-001'
+        identifier = config['experiment']
+        if identifier not in ('MOV-001', 'MOV-001-pilot'):
+            raise ValueError('Unknown Movopys experiment')
+        pilot = identifier.endswith('-pilot')
+        self.root = self.storage / 'experiments' / identifier
         self.runtime = Path(runtime)
         configure_storage(self.storage, self.root, self.runtime)
         safe_mkdir(self.root)
         self.config = configure_movopys_model(self.storage, copy.deepcopy(config))
-        if self.config['experiment'] != 'MOV-001' or len(tasks) != 25:
-            raise ValueError('MOV-001 requires its specified experiment and 25 fixed evaluation tasks')
+        if len(tasks) != (1 if pilot else 25):
+            raise ValueError('Unexpected evaluation task count for the selected run')
         training = self.config['training']
-        if (training['max_steps'] != 150 or not training['continuous'] or training['lora']['r'] != 16
+        if (training['max_steps'] != (6 if pilot else 150) or not training['continuous'] or training['lora']['r'] != 16
                 or training['max_length'] != 1024 or self.config['seed'] != 42):
             raise ValueError('MOV-001 training configuration differs from the agreed specification')
         self.train_rows = [{**row, 'id': row['_origin']} for row in train_rows]
         self.validation_rows = [{**row, 'id': row['_origin']} for row in validation_rows]
         self.tasks = tasks
-        self.backend = QLoRABackend(self.storage, self.config)
+        from src.runtime.colab import gpu_profile
+        import torch
+        effective = copy.deepcopy(self.config)
+        effective['resources'].update(gpu_profile(torch.cuda))
+        precision = effective['resources']['compute_dtype']
+        effective['training']['embedding_dtype'] = precision
+        effective['quantization']['compute_dtype'] = precision
+        self.resources = effective['resources']
+        self.backend = QLoRABackend(self.storage, effective)
         self.fingerprint = digest(self.config)
-        self.identity = {'experiment': self.fingerprint, 'training': 'continuous-150'}
+        self.identity = {'experiment': self.fingerprint, "training": f"continuous-{training['max_steps']}"}
         path = self.root / 'config.json'
         if path.exists():
             if read_json(path) != self.config:
@@ -430,7 +442,7 @@ class MovopysExperiment:
         return {'path': path.relative_to(self.root).as_posix()}, [path]
 
     def runtime_checks(self, controller):
-        hardware = check_resources(self.storage, self.config['resources'])
+        hardware = check_resources(self.storage, self.resources)
         controller.state['hardware'] = hardware
         path = self.root / 'runtime.json'
         if path.exists():
@@ -451,7 +463,7 @@ class MovopysExperiment:
 
     def train(self, controller, version):
         from .storage import runtime_path
-        target = 50 * int(version[1:])
+        target = self.config['training']['version_steps'][version]
         parent = self.root / 'adapters' / version
         # Publication may have completed just before a runtime interruption.
         for adapter in sorted(parent.glob('attempt-*')):
@@ -485,6 +497,10 @@ class MovopysExperiment:
         try:
             self.backend.activate(self.adapter(version))
             result = evaluate(self.tasks, self.backend.generate, directory, identity, controller.progress)
+            if self.config['experiment'] == 'MOV-001-pilot' and any(
+                    row['status'] != 'generated' or not row['response'].strip()
+                    for row in result['predictions']):
+                raise ValueError('Pilot requires a nonempty generated response at each boundary')
             # Keep generation cache and complete evaluation separate: an interruption
             # during target loss must not overwrite previously completed responses.
             summary_path = directory / 'result.json'
@@ -496,7 +512,7 @@ class MovopysExperiment:
                 loss = self.backend.validation_loss(self.validation_rows)
                 if loss['examples'] != len(self.validation_rows) or loss['excluded']:
                     raise ValueError('Fixed validation subset changed after tokenization')
-                summary = {**result, 'version': version, 'optimizer_step': 0 if version == 'V0' else 50 * int(version[1:]),
+                summary = {**result, 'version': version, 'optimizer_step': 0 if version == 'V0' else self.config['training']['version_steps'][version],
                            'fixed_validation_loss': loss, 'resources': self.backend.resources(),
                            'assessment': 'Human review required; no automatic literary-quality claim'}
                 atomic_json(summary_path, summary)
@@ -513,13 +529,13 @@ class MovopysExperiment:
             versions[version] = read_json(contained(self.root, controller.result(stage)['summary']))
         baseline_loss = versions['V0']['fixed_validation_loss']['loss']
         comparison = {
-            'experiment': 'MOV-001', 'name': self.config['name'], 'versions': versions,
+            'experiment': self.config['experiment'], 'name': self.config['name'], 'versions': versions,
             'validation_loss_delta_vs_V0': {version: value['fixed_validation_loss']['loss'] - baseline_loss
                                             for version, value in versions.items()},
             'decoding': self.config['evaluation'], 'provenance': self.config['provenance'],
             'human_review': 'Compare grammar, Russianisms, naturalness, meaning, dialogue and general capabilities. '
                            'Inspect all full responses for regressions/forgetting; loss alone is insufficient.',
-            'final_test': 'Not used; the 25 fixed tasks are monitoring tasks, not an independent final test.',
+            'final_test': f'Independent final evaluation pending. Monitoring tasks: {len(self.tasks)}.',
             'elapsed_active_seconds': controller.elapsed(),
         }
         directory = self.root / 'reports'
@@ -550,10 +566,10 @@ class MovopysExperiment:
                         '<p>' + escape(comparison['final_test']) + '</p><a href="report.json">Full JSON report</a>')
         return {'report': report_html.relative_to(self.root).as_posix()}, [report_json, report_html]
 
-    def run(self):
+    def run(self, stop_after=None):
         from .storage import assert_storage_safe
         assert_storage_safe()
-        live = check_resources(self.storage, self.config['resources'])
+        live = check_resources(self.storage, self.resources)
         stage = self.controller.state['stages']['runtime_checks']
         if stage['state'] == 'COMPLETED':
             recorded = read_json(contained(self.root, stage['result']['path']))
@@ -564,4 +580,5 @@ class MovopysExperiment:
             recorded = read_json(contained(self.root, model_stage['result']['path']))
             self.backend.verify_identity(recorded)
         logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
-        return self.controller.run()
+        self.controller.event('execution_profile', gpu=live['gpu'], precision=self.resources['compute_dtype'])
+        return self.controller.run(stop_after=stop_after)

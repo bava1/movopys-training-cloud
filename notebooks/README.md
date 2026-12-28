@@ -1,31 +1,18 @@
-# Movopys Training Cloud in Colab
+# Movopys Colab launch
 
-The initial execution environment is Google Colab, with persistent Google Drive storage and source code from GitHub. Models and datasets may be acquired from Hugging Face after separate authorization; the notebook uses local files and does not download them.
+Open the published Movopys-Training-Cloud notebook in a fresh single-GPU runtime. Select RUN_MODE in the settings cell, choose Run all, and grant Drive access. Publish the matching repository revision before launching. Use one writer per experiment.
 
-## Initialization defaults
+| Mode | Work | Persistent output |
+| --- | --- | --- |
+| preflight (default) | Check Drive inputs, manifests, GPU, package versions, data selection and tokenizer. Stops before model loading or training. | No experiment output |
+| pilot-start | Baseline, two optimizer steps, checkpoint, adapter reload and one monitoring response | experiments/MOV-001-pilot, stops after evaluation_V1 |
+| pilot-resume | Continue the six-step pilot from the saved handoff and produce the comparison report | Same pilot directory |
+| full | Baseline and 150 continuous steps, with monitoring at 50, 100 and 150 | experiments/MOV-001 |
 
-Open [Movopys-Training-Cloud.ipynb](Movopys-Training-Cloud.ipynb). It preserves the inherited bootstrap, pinned source/dependencies, persistent controller, checkpoint handling, recovery, and diagnostics.
+Every mode reads the existing Gemma and Spivavtor exports under MyDrive/MovopysTrainingCloud, retrieves repository source from GitHub and by default installs required Colab packages. Set INSTALL_DEPENDENCIES to False for an already provisioned environment. Model and data acquisition are separate operations in Movopys-Model-Library and Movopys-Data-Library. Those notebooks contact Hugging Face and write exports to models/ and datasets/ respectively.
 
-- Repository: `bava1/movopys-training-cloud`, matching the configured Git origin.
-- Revision: `main`; set the actual branch or commit before launch. The user publishes the source.
-- Storage: `/content/drive/MyDrive/MovopysTrainingCloud`. Create this separate Drive directory after approving setup; do not point it at `BavaVitaLab`.
-- Experiment: `MOV-001`; choose a new identifier for a changed specification. Never overwrite a prior run.
-- Dataset reuse: `None`; inherited EXP-001 medical data are not selected.
-- Configuration: `None`, intentionally pending an agreed literary experiment. No runnable literary runner configuration exists yet.
-- Dependency installation: `False`; installation requires separate authorization.
-- Stop stage: `qlora_compatibility`; full training requires separate authorization.
+Prefer L4 in Colab. The shared selector chooses native BF16 on compatible devices including A100 and FP16 on T4. Free-memory admission thresholds are provisional. A successful preflight establishes input and environment readiness only.
 
-The settings cell stops before GPU checks, Drive mounting, GitHub access, dependency setup, or training until a configuration path is supplied. This is an initialization template, not an approved training experiment. Do not bypass the pending specification by selecting a medical config.
+For the hardware acceptance check, run pilot-start on L4. Confirm step 2 and evaluation_V1, then start a fresh T4 runtime and select pilot-resume. Inspect logs/events for both GPU profiles, verify step 3 continues from the full step-2 checkpoint, and inspect later checkpoints, generated responses, peak memory and reports/report.json. On a BF16 to FP16 handoff the destination initializes its loss scaler. Full optimizer, scheduler, adapter and RNG restoration checks remain active. Record measured results before treating a profile as GPU-validated. Recovery requires compatible saved package versions and the original source revision. To resume an older run use its original notebook and revision.
 
-## Subsequent authorized launch and recovery
-
-1. Specify the model, licensed Ukrainian data, split rules, evaluation protocol, and training settings. Create and review a new `experiments/MOV-001/runner.json` and its dataset configuration; these files do not exist yet. Verify the selected model against the inherited backend.
-2. Publish source to GitHub yourself. Set repository, revision, config, and a fresh experiment identifier in the notebook. Supply authorized local model/data files in the separate Drive root.
-3. After authorization, select suitable Colab hardware, grant notebook access to a read-only `GITHUB_TOKEN` Colab Secret if the repository is private, and mount Drive. Enable dependency installation only after approval. Use one writer per experiment.
-4. Run the compatibility probe first. Inspect `experiments/<identifier>/status.txt`, diagnostics, metrics, and reports under the Movopys storage root. A configured stop is `INTERRUPTED`, not completion of full training.
-5. For recovery, use a fresh runtime with the same experiment, storage, and settings. The existing workflow restores saved source/dependency versions and complete available checkpoints. A changed experiment specification requires a new identifier.
-6. After baseline/post-training comparison and held-out evaluation, preserve adapters and metadata for separately validated local Movopys use. Automated export or deployment is not implemented.
-
-## Historical material
-
-[BavaVita-AutoTraining-001.ipynb](BavaVita-AutoTraining-001.ipynb) and the [original launch/recovery guide](BAVAVITA_LEGACY.md) remain for provenance and existing regression fixtures. Their medical defaults and old repository/storage paths apply only to BavaVita history. See the [adaptation inventory](../docs/INHERITED_COMPONENTS.md).
+Run python -m unittest discover -s tests -p test_movopys_launch.py for CPU regression checks. Historical BavaVita instructions are in BAVAVITA_LEGACY.md.

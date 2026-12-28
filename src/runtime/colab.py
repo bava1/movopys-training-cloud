@@ -118,6 +118,18 @@ def setup_dependencies(requirements, install=True, locked=None, report_path=None
     return versions()
 
 
+def gpu_profile(cuda):
+    """Select an execution profile from the assigned device, including local CUDA."""
+    if not cuda.is_available() or cuda.device_count() != 1:
+        raise RuntimeError("One CUDA GPU is required")
+    major, minor = cuda.get_device_capability(0)
+    if major >= 8 and cuda.is_bf16_supported():
+        return {"compute_dtype": "bfloat16", "minimum_free_gpu_gib": 16}
+    if (major, minor) >= (7, 5):
+        return {"compute_dtype": "float16", "minimum_free_gpu_gib": 13}
+    raise RuntimeError("Unsupported CUDA capability for Movopys QLoRA")
+
+
 def check_resources(storage_root, config):
     import torch
     if not torch.cuda.is_available():

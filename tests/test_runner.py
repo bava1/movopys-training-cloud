@@ -234,8 +234,10 @@ class EvaluationTests(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             path = next((directory / "records").glob("*.json"))
             path.write_text("partial")
-            evaluate([example()], generate, directory, "same")
-            self.assertEqual(len(calls), 2)
+            with self.assertRaises(ValueError):
+                evaluate([example()], generate, directory, "same")
+            self.assertEqual(path.read_text(), "partial")
+            self.assertEqual(len(calls), 1)
 
     def test_response_mask_and_no_truncation(self):
         feature, reason = encode_record(FakeTokenizer(), example(), 1000, {})
