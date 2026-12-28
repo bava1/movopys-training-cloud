@@ -230,7 +230,15 @@ def training_cycle(local_model, train_rows, validation_rows, config, work_root, 
             assert_storage_safe()
             if continuous and resume and not all(continuity[key] for key in ('rng_restored', 'optimizer_restored')):
                 raise RuntimeError('Complete checkpoint restoration must precede the next optimizer update')
-            check.begin(optimizer, matrices(model))
+            try:
+                check.begin(optimizer, matrices(model))
+            except RuntimeError as exc:
+                scaler = trainer.accelerator.scaler
+                mark("gradient_check_failed", step=state.global_step + 1,
+                     compute_dtype=config["compute_dtype"],
+                     loss_scale=scaler.get_scale() if scaler is not None else None,
+                     reason=str(exc))
+                raise
             mark("before_optimizer", step=state.global_step + 1, gradient_norm=check.norm)
 
         def on_optimizer_step(self, args, state, control, model, optimizer, **kwargs):
@@ -285,6 +293,15 @@ def training_cycle(local_model, train_rows, validation_rows, config, work_root, 
     trainer = MeasuredTrainer(model=model, args=args, train_dataset=training, eval_dataset=validation,
                               data_collator=ResponseCollator(tokenizer), processing_class=tokenizer,
                               callbacks=[callback])
+    if fp16 and 'fp16_initial_scale' in config and (
+            not restore or restore.get('compute_dtype') != 'float16'):
+        scaler = trainer.accelerator.scaler
+        if scaler is None:
+            raise RuntimeError('FP16 pilot requires an active gradient scaler')
+        scaler_state = scaler.state_dict()
+        scaler_state['scale'] = config['fp16_initial_scale']
+        scaler.load_state_dict(scaler_state)
+        mark('fp16_scaler_initialized', scale=scaler.get_scale())
     try:
         mark("trainer_constructed", model=model)
         if resume and resume_step >= (boundary if continuous else steps):

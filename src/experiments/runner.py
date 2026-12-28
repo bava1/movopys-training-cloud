@@ -388,9 +388,9 @@ class MovopysExperiment:
 
         self.storage = Path(storage_root)
         identifier = config['experiment']
-        if identifier not in ('MOV-001', 'MOV-001-pilot'):
+        if identifier not in ('MOV-001', 'MOV-001-pilot', 'MOV-001-pilot-02'):
             raise ValueError('Unknown Movopys experiment')
-        pilot = identifier.endswith('-pilot')
+        pilot = identifier != 'MOV-001'
         self.root = self.storage / 'experiments' / identifier
         self.runtime = Path(runtime)
         configure_storage(self.storage, self.root, self.runtime)
@@ -497,7 +497,7 @@ class MovopysExperiment:
         try:
             self.backend.activate(self.adapter(version))
             result = evaluate(self.tasks, self.backend.generate, directory, identity, controller.progress)
-            if self.config['experiment'] == 'MOV-001-pilot' and any(
+            if self.config['experiment'] != 'MOV-001' and any(
                     row['status'] != 'generated' or not row['response'].strip()
                     for row in result['predictions']):
                 raise ValueError('Pilot requires a nonempty generated response at each boundary')

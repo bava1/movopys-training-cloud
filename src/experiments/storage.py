@@ -57,7 +57,8 @@ def configure_storage(project, experiment, runtime):
     project, experiment, runtime = map(clean_path, (project, experiment, runtime))
     mounted = project.is_relative_to(_DRIVE)
     if (project.name != 'MovopysTrainingCloud' or not project.is_dir() or not runtime.is_dir()
-            or experiment not in (project / 'experiments/MOV-001', project / 'experiments/MOV-001-pilot')
+            or experiment not in (project / 'experiments/MOV-001', project / 'experiments/MOV-001-pilot',
+                                  project / 'experiments/MOV-001-pilot-02')
             or runtime.is_relative_to(project) or project.is_relative_to(runtime)
             or runtime.is_relative_to(_DRIVE)
             or (mounted and (project != _DRIVE / 'MyDrive/MovopysTrainingCloud'

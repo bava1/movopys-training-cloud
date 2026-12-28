@@ -30,8 +30,10 @@ class UpdateCheck:
             raise RuntimeError("Missing LoRA gradients")
         norms = torch.stack([torch.linalg.vector_norm(p.grad.detach().float()) for p in parameters.values()])
         self.norm = torch.linalg.vector_norm(norms).item()
-        if not math.isfinite(self.norm) or self.norm <= 0:
-            raise RuntimeError("Non-finite or zero aggregate LoRA gradient norm")
+        if not math.isfinite(self.norm):
+            raise RuntimeError(f"Non-finite aggregate LoRA gradient norm after clipping ({self.norm})")
+        if self.norm == 0:
+            raise RuntimeError("Zero aggregate LoRA gradient norm after clipping")
         self.finite_steps += 1
         if self.probe:
             groups = [g for g in optimizer.param_groups if g["params"]]
