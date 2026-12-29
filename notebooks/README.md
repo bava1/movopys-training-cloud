@@ -18,3 +18,9 @@ For the hardware acceptance check, run pilot-start on L4. Confirm step 2 and eva
 Run python -m unittest discover -s tests -p test_movopys_launch.py for CPU regression checks. Historical BavaVita instructions are in BAVAVITA_LEGACY.md.
 
 Pilot 02 starts fresh with an initial FP16 loss scale of 128. FP16 checkpoint resumes restore the saved scaler. The earlier MOV-001-pilot directory remains associated with its original revision.
+
+## MOV-002 blind story comparison
+
+After publishing the source, open [Movopys-Stories-MOV-002.ipynb](Movopys-Stories-MOV-002.ipynb) and Run all in a fresh single-GPU runtime. Grant Drive access. The notebook reads the completed MOV-001 state and verifies the selected V1/V2/V3 adapters, then runs the same ten scenarios with the base model and each adapter. Each story is saved immediately. Resume in the same GPU profile and environment with one writer. Source, dependencies, prompts, decoding and adapter identifiers are recorded in experiments/MOV-002/config.json.
+
+Open experiments/MOV-002/reports/blind.html and fill in a copy of blind-scores.csv. Count errors in context, rate language naturalness and scenario adherence, and record examples. After scoring, use reveal.json to map A–D to versions separately for each scenario. For a version, divide its total errors by its total words and multiply by 1,000. Review short and truncated outputs alongside those rates.
